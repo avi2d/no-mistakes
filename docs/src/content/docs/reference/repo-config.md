@@ -298,9 +298,20 @@ For example, commit this template and the configuration to the default branch:
 - [ ] Maintainer approves rollout
 ```
 
-On a new or empty PR, the agent makes a best effort to follow template instructions and fill applicable sections from the final branch delta. Only top-level ATX `#` headings outside fenced examples are structurally required, with their trimmed text and order retained. Lower-level headings (`##`–`######`) and task lines are editable: the model may remove inapplicable sections/options, select supported choices, and fill checkbox rationale placeholders. It is instructed not to invent behavior/tests or falsely claim human signoff; human approval boxes must not be marked complete. Subordinate completion and factual correctness are best effort, not mechanically guaranteed. No fixed `What Changed` heading is imposed. This is ordinary Markdown, not a variable/loop/plugin language, and there is no implicit template discovery. Template headings such as `Testing` remain author narrative; the generated appendix follows that narrative. [`pr.appendix`](#prappendix) controls how the generated evidence is presented. Extra evidence headings are intentional in the default `full` mode: this does **not** satisfy a policy requiring only the template's headings or bytes. `collapsed` and `minimal` reduce the generated tail; GitLab image evidence remains visible as described in [Pull request](/no-mistakes/reference/pipeline-steps/#pull-request).
+On a new or empty PR, the agent fills applicable sections from the final branch diff.
+Except in the [five-heading format](#five-heading-format-on-github), the step checks only the text and order of top-level ATX `#` headings outside fenced examples.
+The agent may edit subordinate headings and task lines to fit the change.
+The prompt forbids inventing behavior or tests and marking human approval boxes complete.
+The step does not check factual claims, subordinate headings, or checkbox states.
+The template is Markdown, not a program, and no-mistakes does not discover templates by convention.
+Template headings such as `Testing` remain author text.
+The generated evidence follows the author text in the format set by [`pr.appendix`](#prappendix).
 
-The path is read as a literal Git tree entry, never through the pushed worktree filesystem. Absolute/Windows paths, traversal, ref expressions, symlinks, submodules, missing/unreadable files, empty/non-UTF-8/NUL-containing content, and files over 16 KiB fail rather than silently replacing the template with a generic summary. Raw no-mistakes ownership/attestation markers are reserved. Invalid agent output, missing/changed/reordered required H1 headings, and agent failure also fail template drafting rather than using the ordinary fallback. Templates without H1 headings have no structural heading requirements; they are not malformed for that reason. Matching retains the existing ordered-subsequence contract: extra headings are allowed. The structural guard is not a full Markdown parser, a visibility/uniqueness proof, or a template policy engine; it does not enforce subordinate sections, checkbox states, or placeholder completion.
+The step reads the template as a literal Git tree entry, not as a file in the pushed worktree.
+The template must be a regular file with a relative path and 1 to 16 KiB of valid UTF-8 Markdown without NUL bytes.
+The step rejects a path with traversal or a ref expression, a symlink, a submodule, and a template with reserved no-mistakes markers.
+If the model returns an invalid draft or changes a required heading, the step fails rather than falling back to a generic summary.
+Outside the five-heading format, extra headings are allowed and a template without H1 headings has no structural requirements.
 
 #### Author-preserving regeneration
 
@@ -314,9 +325,14 @@ After an owned update, verification requires the exact submitted body. If readba
 
 If the complete author text, closing references, and evidence selected by [`pr.appendix`](#prappendix) cannot fit the publication budget, the step fails instead of truncating them. Evidence rendering retains its existing artifact presentation limits; this adds no body-level eviction to make a template fit. Pre-push and CI-repair restamping update the appendix's integrity guard together with its head-bound attestation, without changing author text.
 
-Unconfigured, unowned descriptions retain ordinary narrative/fallback/size behavior; existing owned bodies retain author-safe updates even after the setting is removed. Providers without a raw content contract reject configured templates.
+Unconfigured, unowned descriptions outside the five-heading format keep the ordinary drafting and size rules.
+An owned body keeps author-safe updates even after the setting is removed.
+Providers without raw body reads reject configured templates.
 
-A description supplied with [`axi run --pr-body-file`](/no-mistakes/reference/cli/#supplied-pr-title-and-description) replaces the agent's template fill when the run creates the PR, and is held to the same structural rule: it must keep every top-level `#` heading of the template, with the same text and in the same order, or the PR step fails with an error naming the missing heading before anything is published. Nothing else about the template is enforced on it. A supplied title likewise replaces the agent's title.
+When a run creates a PR, [`axi run --pr-body-file`](/no-mistakes/reference/cli/#supplied-pr-title-and-description) supplies its description instead of an agent draft.
+The supplied description must keep the template's required H1 headings in order.
+In the five-heading format, the supplied description must also keep the five H2 headings.
+A supplied title replaces the draft title.
 
 **Provider caveats:** Azure DevOps' 4,000-character budget (and any non-zero `max_pr_body_chars` declared by a provider plugin) is checked conservatively in UTF-16 units before every owned write, including pre-push/CI-repair restamping. Oversize fails; ordinary truncation must never cut an ownership marker or author evidence. The 16 KiB source-template allowance does not imply a filled description will fit. Bitbucket keeps Markdown evidence (no HTML folds) and carries the exact existing attestation in a visible text code fence; ownership comments may also be visible. Ordinary, unowned Bitbucket descriptions still omit attestation. These are presentation differences, not a new attestation protocol. The bundled enforcement action remains GitHub-specific; no native enforcement workflow for other providers is installed.
 
@@ -378,6 +394,25 @@ Choose how much of the generated Risk, Testing, and Pipeline tail is visible aft
 `minimal` keeps a single risk line (the recorded level and rationale, on one line), the pipeline signature including any [head-proof-unavailable notice](/no-mistakes/reference/pipeline-steps/#pr), and the pipeline attestation. Testing logs, pipeline round history, and the Risk and Pipeline headings are omitted. The attestation marker stays in its host-specific form: an HTML comment on GitHub, GitLab, Gitea, Forgejo, Azure, Cursor Origin, and provider plugins, and a visible text fence on an owned Bitbucket description. Ordinary unowned Bitbucket descriptions still omit the comment.
 
 GitLab's separate image Evidence section is unaffected by this setting; see [Pull request](/no-mistakes/reference/pipeline-steps/#pull-request).
+
+#### Five-heading format on GitHub
+
+Without a custom template, `pr.appendix: collapsed` together with `pr.publish_intent: false` uses the five-heading format on new or empty pull requests.
+A custom template with these five H2 headings also selects the format:
+
+1. `## Why`
+2. `## What changed`
+3. `## Before and After`
+4. `## How it was checked`
+5. `## What is out of scope or left`
+
+New drafts and supplied descriptions must keep all five headings in order without adding other H2 headings.
+If an existing GitHub description already has the five headings, no-mistakes adopts it without redrafting the text.
+No-mistakes appends one closed, owned **Validation** record containing the recorded review risk, test evidence, pipeline results, and head-bound attestation.
+The record omits the generated Intent section.
+Later runs replace the owned record and keep the live author text byte for byte.
+Author text over 8 KiB produces a warning, not a trim.
+An owned body that exceeds the publication limit, or an unowned legacy attestation whose evidence cannot be separated safely, stops publication.
 
 An unrecognized value fails config parsing closed. Body size limits and truncation still apply in every mode. On providers without head proof, every mode retains the head-proof-unavailable notice and any attestation the body carries. If ordinary body truncation would lose either, the body is reduced to that notice and attestation, dropping the narrative and other sections. If these cannot fit, publication fails before the PR is created or updated. A templated body that cannot fit still fails instead of dropping author text. The marker remains the one `require-no-mistakes` binds to the PR head.
 

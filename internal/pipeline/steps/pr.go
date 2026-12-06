@@ -225,19 +225,39 @@ func (s *PRStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcome, err
 		sctx.Log(fmt.Sprintf("pull request already exists: %s, updating...", describePR(existing)))
 		logSuppliedPRTextUnused(sctx, "the pull request already exists, and supplied text applies only when a run creates it")
 		updated := existing
-		// Removing pr.template must not switch an already owned body back to
-		// destructive drafting. Its live author narrative still wins.
-		// update_text: keep uses that same path when no template is configured.
-		if template != "" || hasPRAppendixMarkers(live.Body) || keepsPRUpdateText(sctx) {
-			if _, err := parsePROwnedBody(live.Body); err != nil {
+		standardDraft := provider == scm.ProviderGitHub && (hasStandardPRNarrative(template) ||
+			(template == "" && standardPRConfigured(sctx, provider)))
+		narrative, _, _ := strings.Cut(live.Body, prAppendixStart)
+		hasStandardNarrative := provider == scm.ProviderGitHub && hasStandardPRNarrative(narrative)
+		standard := standardDraft || hasStandardNarrative
+		if standard || template != "" || hasPRAppendixMarkers(live.Body) || keepsPRUpdateText(sctx) {
+			parts, err := parsePROwnedBody(live.Body)
+			if err != nil {
 				if errors.Is(err, errUnownedLegacyAttestation) && template == "" && keepsPRUpdateText(sctx) {
 					return nil, fmt.Errorf("existing PR has an unowned legacy attestation; explicitly separate its generated evidence from the narrative once before using pr.update_text: keep")
 				}
 				return nil, err
 			}
+			if standardDraft && !parts.managed && live.Body != "" && !hasStandardNarrative {
+				return nil, fmt.Errorf("existing PR description is not empty and does not have the five standard headings; edit it before adopting Validation")
+			}
+			standard = standard || (provider == scm.ProviderGitHub && hasStandardPRRecord(parts))
 			var emptyNarrative string
 			var title string
-			if needsPRIntentBrief(sctx) {
+			if standardDraft && live.Body == "" {
+				draftTemplate := template
+				if draftTemplate == "" {
+					draftTemplate = standardPRTemplate
+				}
+				draft, err := s.draftTemplateNarrative(sctx, branch, baseBranch, baseSHA, draftTemplate)
+				if err != nil {
+					return nil, err
+				}
+				emptyNarrative = neutralizeAttestationMarkers(provider, draft.Body)
+				if sctx.Config.PR.TitleFormat != "" {
+					title = draft.Title
+				}
+			} else if !standard && needsPRIntentBrief(sctx) {
 				if template != "" {
 					if live.Body == "" {
 						draft, err := s.draftTemplateNarrative(sctx, branch, baseBranch, baseSHA, template)
@@ -277,14 +297,19 @@ func (s *PRStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcome, err
 					return nil, err
 				}
 			}
-			appendix, err := s.buildPRAppendix(sctx, provider)
+			var appendix string
+			if standard {
+				appendix, err = s.buildStandardPRAppendix(sctx, provider)
+			} else {
+				appendix, err = s.buildPRAppendix(sctx, provider)
+			}
 			if err != nil {
 				return nil, err
 			}
 			if err := retargetExistingPRIfNeeded(sctx, host, existing, runPRBaseBranch(sctx)); err != nil {
 				return nil, err
 			}
-			if err := updateOwnedPR(sctx, host, existing, live, title, emptyNarrative, appendix, bodyLimit); err != nil {
+			if err := updateOwnedPR(sctx, host, existing, live, title, emptyNarrative, appendix, bodyLimit, standard); err != nil {
 				return nil, err
 			}
 		} else {
@@ -365,8 +390,8 @@ func (s *PRStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcome, err
 		return nil, err
 	}
 	if created == nil || strings.TrimSpace(created.URL) == "" {
-		if template != "" || keepsPRUpdateText(sctx) || suppliedBody {
-			return nil, fmt.Errorf("%s create returned no readable PR identity", createdOwnedBodyOwner(template, suppliedBody))
+		if hasPRAppendixMarkers(content.Body) {
+			return nil, fmt.Errorf("%s create returned no readable PR identity", createdOwnedBodyOwner(template, suppliedBody, content.Body))
 		}
 		if len(sctx.ClosingIssueRefs) > 0 {
 			return nil, fmt.Errorf("verify closing issues: created pull request identity is unavailable")
@@ -382,8 +407,8 @@ func (s *PRStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcome, err
 			slog.Warn("failed to persist PR URL", "run", sctx.Run.ID, "url", created.URL, "err", err)
 		}
 	}
-	if template != "" || keepsPRUpdateText(sctx) || suppliedBody {
-		owner := createdOwnedBodyOwner(template, suppliedBody)
+	if hasPRAppendixMarkers(content.Body) {
+		owner := createdOwnedBodyOwner(template, suppliedBody, content.Body)
 		reader, ok := host.(scm.PRContentReader)
 		if !ok {
 			return nil, fmt.Errorf("provider cannot verify the created body for %s", owner)
@@ -584,6 +609,9 @@ func (s *PRStep) buildPRContent(sctx *pipeline.StepContext, branch, baseBranch, 
 		if err != nil {
 			return prContent{}, err
 		}
+		if provider == scm.ProviderGitHub && hasStandardPRNarrative(template) {
+			return s.publishStandardPRNarrative(sctx, provider, content, bodyLimit)
+		}
 		appendix, err := s.buildPRAppendix(sctx, provider)
 		if err != nil {
 			return prContent{}, err
@@ -591,6 +619,13 @@ func (s *PRStep) buildPRContent(sctx *pipeline.StepContext, branch, baseBranch, 
 		narrative := neutralizeAttestationMarkers(provider, content.Body)
 		appendix = appendIssuesSection(appendix, issuesSection(sctx, narrative))
 		return composeOwnedPRContent(prOwnedBody{before: narrative}, content.Title, appendix, bodyLimit, sctx.WorkDir, nmWorktreesRoot())
+	}
+	if standardPRConfigured(sctx, provider) {
+		content, err := s.draftTemplateNarrative(sctx, branch, baseBranch, baseSHA, standardPRTemplate)
+		if err != nil {
+			return prContent{}, err
+		}
+		return s.publishStandardPRNarrative(sctx, provider, content, bodyLimit)
 	}
 	content, err := s.draftPRContent(sctx, branch, baseBranch, baseSHA, provider, bodyLimit)
 	if err != nil {
@@ -1979,9 +2014,12 @@ func (s *PRStep) fallbackPRContent(sctx *pipeline.StepContext, finalDiff, riskLi
 	}, nil
 }
 
-func createdOwnedBodyOwner(template string, suppliedBody bool) string {
+func createdOwnedBodyOwner(template string, suppliedBody bool, body string) string {
 	if suppliedBody {
 		return "supplied PR description"
+	}
+	if template == "" && strings.Contains(body, validationDetailsOpen+standardPRRecordMarker+"\n") {
+		return "Validation record"
 	}
 	return createdBodyOwner(template)
 }

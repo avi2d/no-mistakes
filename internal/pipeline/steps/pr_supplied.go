@@ -162,6 +162,10 @@ func (s *PRStep) buildSuppliedPRContent(sctx *pipeline.StepContext, branch, base
 			}
 		}
 	}
+	if provider == scm.ProviderGitHub && (hasStandardPRNarrative(body) || hasStandardPRNarrative(template) ||
+		(template == "" && standardPRConfigured(sctx, provider))) {
+		return s.publishStandardPRNarrative(sctx, provider, prContent{Title: title, Body: body}, bodyLimit)
+	}
 	appendix, err := s.buildPRAppendix(sctx, provider)
 	if err != nil {
 		return prContent{}, err

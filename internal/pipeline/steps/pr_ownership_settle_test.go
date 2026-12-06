@@ -48,7 +48,7 @@ func TestPROwnershipUpdateSettlesOwnWrite(t *testing.T) {
 					}
 					return h.body, nil
 				}
-				err := updateOwnedPR(&pipeline.StepContext{Ctx: context.Background()}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: initial}, "", "", next, 0)
+				err := updateOwnedPR(&pipeline.StepContext{Ctx: context.Background()}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: initial}, "", "", next, 0, false)
 				if err != nil {
 					t.Fatalf("own write did not settle: %v (writes=%d, post-write reads=%d)", err, host.writes, host.postReads)
 				}
@@ -84,7 +84,7 @@ func TestPROwnershipUpdateSettlesAfterLatestAuthorEdit(t *testing.T) {
 		}
 		return h.body, nil
 	}
-	err := updateOwnedPR(&pipeline.StepContext{Ctx: context.Background()}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: content.Body}, "", "", appendix+"\nNew evidence", 0)
+	err := updateOwnedPR(&pipeline.StepContext{Ctx: context.Background()}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: content.Body}, "", "", appendix+"\nNew evidence", 0, false)
 	if err != nil || host.writes != 1 || host.reads != 2 || host.postReads != 2 {
 		t.Fatalf("latest pre-write body was not allowed to settle: err=%v, writes=%d, pre/post reads=%d/%d", err, host.writes, host.reads, host.postReads)
 	}
@@ -144,7 +144,7 @@ func TestPROwnershipUpdateSettleRefusesUnverifiedBodies(t *testing.T) {
 				preservedBody = h.body
 				return h.body, nil
 			}
-			err := updateOwnedPR(&pipeline.StepContext{Ctx: context.Background(), EvidenceDir: evidenceDir}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: initial}, "", "", next, 0)
+			err := updateOwnedPR(&pipeline.StepContext{Ctx: context.Background(), EvidenceDir: evidenceDir}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: initial}, "", "", next, 0, false)
 			if err == nil || host.writes != 1 || host.postReads != wantReads {
 				t.Fatalf("unverified publication: err=%v, writes=%d, reads=%d want %d", err, host.writes, host.postReads, wantReads)
 			}
@@ -174,7 +174,7 @@ func TestPROwnershipUpdateSettleHonorsCancellation(t *testing.T) {
 		cancel()
 		return content.Body, nil
 	}
-	err := updateOwnedPR(&pipeline.StepContext{Ctx: ctx}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: content.Body}, "", "", appendix+"\nNew evidence", 0)
+	err := updateOwnedPR(&pipeline.StepContext{Ctx: ctx}, host, &scm.PR{Number: "42"}, scm.PRContent{Body: content.Body}, "", "", appendix+"\nNew evidence", 0, false)
 	if !errors.Is(err, context.Canceled) || host.writes != 1 || host.postReads != 1 {
 		t.Fatalf("canceled verification kept running: err=%v, writes=%d, reads=%d", err, host.writes, host.postReads)
 	}
