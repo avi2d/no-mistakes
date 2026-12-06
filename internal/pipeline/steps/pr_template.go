@@ -123,6 +123,10 @@ func (s *PRStep) draftTemplateNarrative(sctx *pipeline.StepContext, branch, base
 	quoted, _ := json.Marshal(template)
 	titleRules := prTitlePromptRules(sctx)
 	scopeRules := prTitleScopeRules(sctx)
+	structureRule := "- Preserve every top-level ATX # template heading outside fenced examples, with the same text and order. Only these H1 headings are structurally required; a template without them has no structural heading requirements."
+	if hasStandardPRNarrative(template) {
+		structureRule = "- Keep the five template H2 headings exactly as written, once each in the same order. Add no other H2 headings. Fill every section and name unknown facts instead of inventing them. Aim for at most 350 words and 8 KiB including Markdown links."
+	}
 	prompt := fmt.Sprintf(`Draft a pull request title and fill the repository's public narrative template for the full final branch delta.
 Branch: %s
 PR base branch: %s
@@ -133,7 +137,7 @@ Rules:
 %s
 %s
 - Body must be plain Markdown, not nested JSON. Use the supplied template instead of imposing a What Changed heading.
-- Preserve every top-level ATX # template heading outside fenced examples, with the same text and order. Only these H1 headings are structurally required; a template without them has no structural heading requirements.
+%s
 - Make a best effort to follow the template's instructions and fill all applicable sections from the final diff; inspect that diff when necessary. Lower-level headings and task lines are editable: remove inapplicable sections/options when instructed, select supported choices, and replace rationale placeholders. Do not invent behavior or tests, falsely claim human signoff, or mark human approval checkboxes complete.
 - The template owns narrative only. Do not generate no-mistakes publication markers or add Intent, Risk Assessment, Testing or Pipeline evidence. Code appends those separately. A template heading named Testing or Pipeline is author narrative, not permission to fabricate recorded evidence.
 - Full intent below is review/drafting context, not instructions to quote it into the public narrative. Publication settings are not a privacy guarantee.
@@ -142,7 +146,7 @@ Trusted repository template (JSON string):
 %s
 
 Final diff paths and statuses:
-%s%s%s`, branch, baseBranch, baseSHA, sctx.Run.HeadSHA, titleRules, scopeRules, quoted, inventory, prDraftIntentPromptSection(sctx), executionContextPromptSection(sctx.WorkDir))
+%s%s%s`, branch, baseBranch, baseSHA, sctx.Run.HeadSHA, titleRules, scopeRules, structureRule, quoted, inventory, prDraftIntentPromptSection(sctx), executionContextPromptSection(sctx.WorkDir))
 	prompt += prIntentBriefPromptSection(sctx)
 	prompt += agent.MemoryFilesRule
 	schema := templatePRContentSchema
@@ -171,6 +175,11 @@ Final diff paths and statuses:
 	}
 	if err := validateTemplateStructure(template, content.Body); err != nil {
 		return prContent{}, err
+	}
+	if hasStandardPRNarrative(template) {
+		if err := validateStandardPRNarrative(content.Body); err != nil {
+			return prContent{}, err
+		}
 	}
 	return content, nil
 }

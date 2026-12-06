@@ -51,7 +51,7 @@ func TestPRTemplateProviderCompositionUpdateAndRestamp(t *testing.T) {
 			if !strings.Contains(appendix, "## Intent\n\n"+sctx.PublicIntentBrief) || strings.Contains(appendix, "private source context") || strings.Count(appendix, pipelineAttestationCommentPrefix) != 1 {
 				t.Fatalf("owned brief appendix lost Intent or duplicated attestation for %s:\n%s", provider, appendix)
 			}
-			if err := updateOwnedPR(sctx, host, &scm.PR{Number: "42"}, scm.PRContent{Title: host.title, Body: old}, "", "", appendix+"\nNew recorded fact.", budget); err != nil {
+			if err := updateOwnedPR(sctx, host, &scm.PR{Number: "42"}, scm.PRContent{Title: host.title, Body: old}, "", "", appendix+"\nNew recorded fact.", budget, false); err != nil {
 				t.Fatal(err)
 			}
 			parts, err := parsePROwnedBody(host.body)
