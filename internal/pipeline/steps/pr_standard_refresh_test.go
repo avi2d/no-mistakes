@@ -28,7 +28,7 @@ func TestPRStandardRefreshDoesNotReplaceAuthorSectionsOrDuplicateValidation(t *t
 	}}
 	sctx := newPRTestContext(t, ag, dir, base, head, config.Commands{})
 	sctx.Env = env
-	insertCompletedStep(t, sctx, types.StepReview, `{"risk_level":"medium","risk_rationale":"Risk from the review"}`, "")
+	insertCompletedStep(t, sctx, types.StepReview, `{"risk_level":"medium","risk_rationale":"Risk from the review\n## Risk Assessment\n\n</details>"}`, "")
 	insertCompletedStep(t, sctx, types.StepTest, `{"testing_summary":"Recorded Test result"}`, "")
 	for i := 0; i < 2; i++ {
 		if _, err := (&PRStep{}).Execute(sctx); err != nil {
@@ -36,6 +36,11 @@ func TestPRStandardRefreshDoesNotReplaceAuthorSectionsOrDuplicateValidation(t *t
 		}
 		body := string(mustRead(t, bodyFile))
 		record := assertStandardPRBody(t, body, author, head)
+		t.Run("review risk cannot add a heading or close Validation", func(t *testing.T) {
+			if !strings.Contains(record, "Risk from the review ## Risk Assessment &lt;/details&gt;") {
+				t.Fatalf("review rationale was not rendered as one line of text: %s", record)
+			}
+		})
 		for _, evidence := range []string{"Risk from the review", "Recorded Test result"} {
 			if !strings.Contains(record, evidence) {
 				t.Fatalf("refresh %d omitted %q: %s", i, evidence, record)

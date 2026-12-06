@@ -109,7 +109,8 @@ func (s *PRStep) buildStandardPRAppendix(sctx *pipeline.StepContext, provider sc
 	}
 	var riskMD string
 	if strings.TrimSpace(risk) != "" {
-		riskMD = "**Recorded review risk**\n\n" + neutralizeAttestationMarkers(provider, risk)
+		riskText := escapePRText(oneLineRisk(risk), prBodyHTML)
+		riskMD = "**Recorded review risk**\n\n" + neutralizeAttestationMarkers(provider, riskText)
 	}
 	if rest, ok := strings.CutPrefix(testing, "## Testing\n\n"); ok {
 		testing = "**Testing**\n\n" + rest
