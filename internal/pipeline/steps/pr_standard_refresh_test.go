@@ -71,6 +71,7 @@ func TestPRStandardCreateDoesNotPublishDraftWithoutFiveAuthorSections(t *testing
 			}}
 			sctx := newPRTestContext(t, ag, dir, base, head, config.Commands{})
 			sctx.Env = env
+			completeCleanReview(t, sctx)
 			sctx.UserIntent = "Private intent for the drafting turn."
 			sctx.Config.PR.Appendix = config.PRAppendixCollapsed
 			publishIntent := false
@@ -81,7 +82,8 @@ func TestPRStandardCreateDoesNotPublishDraftWithoutFiveAuthorSections(t *testing
 			}
 			_, err := (&PRStep{}).Execute(sctx)
 			if tc.wantErr {
-				if err == nil || strings.Contains(string(mustRead(t, logFile)), "pr create") {
+				if err == nil || !strings.Contains(err.Error(), "five standard headings") ||
+					strings.Contains(string(mustRead(t, logFile)), "pr create") {
 					t.Fatalf("malformed draft was not refused before create: %v", err)
 				}
 				return
