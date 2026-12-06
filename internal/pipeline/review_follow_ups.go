@@ -53,15 +53,15 @@ func (e *Executor) normalizeLaterReviewFix(response *approvalResponse, rounds []
 	for _, id := range response.findingIDs {
 		selected[id] = true
 	}
-	var errorsSelected []string
+	var fixes []string
 	var addedErrors []types.Finding
 	var deferred []types.Finding
 	for _, finding := range gate.Items {
 		if !selected[finding.ID] {
 			continue
 		}
-		if finding.Severity == "error" {
-			errorsSelected = append(errorsSelected, finding.ID)
+		if finding.Severity == "error" || (isReviewFollowUp(finding) && finding.ActionOrDefault() == types.ActionAskUser) {
+			fixes = append(fixes, finding.ID)
 		} else if isReviewFollowUp(finding) {
 			deferred = append(deferred, finding)
 		}
@@ -73,13 +73,13 @@ func (e *Executor) normalizeLaterReviewFix(response *approvalResponse, rounds []
 			deferred = append(deferred, finding)
 		}
 	}
-	if len(errorsSelected) == 0 && len(addedErrors) == 0 {
+	if len(fixes) == 0 && len(addedErrors) == 0 {
 		if err := e.validateReviewFollowUpApproval(gate, rounds, parkedRound); err != nil {
 			return nil, err
 		}
 		response.action = types.ActionApprove
 	}
-	response.findingIDs = errorsSelected
+	response.findingIDs = fixes
 	response.addedFindings = addedErrors
 	return attachReviewFollowUps(response, parkedRound, deferred)
 }
