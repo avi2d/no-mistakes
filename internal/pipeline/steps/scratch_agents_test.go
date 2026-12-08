@@ -126,6 +126,88 @@ func TestMergeResolverRejectsCommittedScratchWithoutLosingIt(t *testing.T) {
 	}
 }
 
+// advanceMainWithTrackedDoc commits a new tracked doc on main after the fixture
+// diverged, the way a base-branch doc lands while a later repair merges it.
+// It returns the new main tip.
+func advanceMainWithTrackedDoc(t *testing.T, f mergeFixture, name, content string) string {
+	t.Helper()
+	gitCmd(t, f.dir, "checkout", "main")
+	if err := os.MkdirAll(filepath.Join(f.dir, filepath.Dir(name)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFixtureFile(t, f.dir, name, content)
+	gitCmd(t, f.dir, "add", "-A")
+	gitCmd(t, f.dir, "commit", "-m", "main adds tracked doc")
+	gitCmd(t, f.dir, "push", "origin", "main")
+	mainSHA := gitCmd(t, f.dir, "rev-parse", "HEAD")
+	gitCmd(t, f.dir, "checkout", "feature")
+	return mainSHA
+}
+
+// TestMergeResolverDoesNotRefuseBaseBranchFileAsScratch rejects refusing a
+// merge that carries a tracked base-branch doc whose path an earlier agent
+// round recorded as scratch, even though the repair itself added nothing there.
+func TestMergeResolverDoesNotRefuseBaseBranchFileAsScratch(t *testing.T) {
+	f := newMergeFixture(t, true)
+	const doc = "docs/run/legacy-backlog-import.md"
+	mainSHA := advanceMainWithTrackedDoc(t, f, doc, "# backlog\n")
+	ag := &mockAgent{name: "test", runFn: func(_ context.Context, _ agent.RunOpts) (*agent.Result, error) {
+		writeFixtureFile(t, f.dir, "shared.txt", "main line\nfeature line\n")
+		fixtureGit(t, f.dir, "add", "shared.txt")
+		fixtureGit(t, f.dir, "commit", "--no-edit")
+		return &agent.Result{Output: json.RawMessage(`{"summary":"resolve","edited_paths":["shared.txt"]}`)}, nil
+	}}
+	sctx := f.context(t, ag, config.RebaseStrategyMerge)
+	if err := sctx.DB.AddRunScratchFile(sctx.Run.ID, doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := mergeWithAgent(context.Background(), sctx, mainSHA); err != nil {
+		t.Fatalf("merge refused a file already on the base branch: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(f.dir, doc))
+	if err != nil || string(data) != "# backlog\n" {
+		t.Fatalf("base doc = %q, %v", data, err)
+	}
+	if got := gitCmd(t, f.dir, "show", "HEAD:"+doc); got != "# backlog" {
+		t.Fatalf("merged doc = %q", got)
+	}
+}
+
+// TestMergeResolverStillRefusesGenuineScratchWhenBaseAddsFiles keeps the guard
+// honest once base-branch files are excluded: a repair that itself commits a
+// scratch file is still refused, naming the repair's own file and not the
+// base file that merely shares the scratch table.
+func TestMergeResolverStillRefusesGenuineScratchWhenBaseAddsFiles(t *testing.T) {
+	f := newMergeFixture(t, true)
+	const doc = "docs/run/legacy-backlog-import.md"
+	mainSHA := advanceMainWithTrackedDoc(t, f, doc, "# backlog\n")
+	ag := &mockAgent{name: "test", runFn: func(_ context.Context, _ agent.RunOpts) (*agent.Result, error) {
+		writeFixtureFile(t, f.dir, "shared.txt", "main line\nfeature line\n")
+		writeFixtureFile(t, f.dir, "scratch.sh", "scratch\n")
+		fixtureGit(t, f.dir, "add", "shared.txt", "scratch.sh")
+		fixtureGit(t, f.dir, "commit", "--no-edit")
+		return &agent.Result{Output: json.RawMessage(`{"summary":"resolve","edited_paths":["shared.txt"]}`)}, nil
+	}}
+	sctx := f.context(t, ag, config.RebaseStrategyMerge)
+	if err := sctx.DB.AddRunScratchFile(sctx.Run.ID, doc); err != nil {
+		t.Fatal(err)
+	}
+	err := mergeWithAgent(context.Background(), sctx, mainSHA)
+	if err == nil {
+		t.Fatal("accepted committed scratch")
+	}
+	if !strings.Contains(err.Error(), "scratch.sh") {
+		t.Fatalf("refusal names %v, want the repair's own scratch.sh", err)
+	}
+	if head := gitCmd(t, f.dir, "rev-parse", "HEAD"); head != f.headSHA {
+		t.Fatalf("head = %s, want %s", head, f.headSHA)
+	}
+	data, readErr := os.ReadFile(filepath.Join(f.dir, "scratch.sh"))
+	if readErr != nil || string(data) != "scratch\n" {
+		t.Fatalf("scratch = %q, %v", data, readErr)
+	}
+}
+
 func assertScratchExcludedFromCommit(t *testing.T, dir string) {
 	t.Helper()
 	files := gitCmd(t, dir, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD")
