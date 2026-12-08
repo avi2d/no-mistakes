@@ -168,7 +168,7 @@ func (s *DocumentStep) Execute(sctx *pipeline.StepContext) (*pipeline.StepOutcom
 	if err := recordAgentScratchFiles(sctx, beforeFiles, result.Output); err != nil {
 		return nil, err
 	}
-	if err := refuseCommittedScratchFiles(sctx, headBefore); err != nil {
+	if err := refuseCommittedScratchFiles(sctx, headBefore, nil); err != nil {
 		return nil, err
 	}
 
