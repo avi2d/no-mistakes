@@ -16,6 +16,10 @@ func runScratchAwareAgent(sctx *pipeline.StepContext, opts agent.RunOpts, run fu
 	if err != nil {
 		return nil, err
 	}
+	// Files already tracked on a preserved ref (the recorded head, the base
+	// tip) are never the repair's own additions, even when the concluded
+	// merge makes the before..HEAD tree diff report them as added.
+	preserved := make(map[string]bool)
 	for _, ref := range preservedRefs {
 		if ref == "" {
 			continue
@@ -26,6 +30,7 @@ func runScratchAwareAgent(sctx *pipeline.StepContext, opts agent.RunOpts, run fu
 		}
 		for _, path := range strings.Split(raw, "\x00") {
 			before[path] = true
+			preserved[path] = true
 		}
 	}
 	head, err := stepGitRun(sctx, "rev-parse", "HEAD")
@@ -48,7 +53,7 @@ func runScratchAwareAgent(sctx *pipeline.StepContext, opts agent.RunOpts, run fu
 	if runErr != nil {
 		return result, runErr
 	}
-	if err := refuseCommittedScratchFiles(sctx, head); err != nil {
+	if err := refuseCommittedScratchFiles(sctx, head, preserved); err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -121,7 +126,12 @@ func untrackScratchBeforeRestore(sctx *pipeline.StepContext, restoreHead string)
 	return err
 }
 
-func refuseCommittedScratchFiles(sctx *pipeline.StepContext, beforeHead string) error {
+// refuseCommittedScratchFiles refuses a head that commits a recorded
+// scratch file. exclude names files already tracked where the repair started
+// (the recorded head, the base tip): a merge concludes with those files added
+// relative to beforeHead, but the repair did not add them, so only paths
+// outside exclude count as the repair's own additions.
+func refuseCommittedScratchFiles(sctx *pipeline.StepContext, beforeHead string, exclude map[string]bool) error {
 	raw, err := stepGitRunRaw(sctx, "diff", "--name-only", "--diff-filter=A", "-z", beforeHead+"..HEAD")
 	if err != nil {
 		return fmt.Errorf("inspect agent commits for scratch files: %w", err)
@@ -135,7 +145,7 @@ func refuseCommittedScratchFiles(sctx *pipeline.StepContext, beforeHead string) 
 		added[path] = true
 	}
 	for _, path := range scratch {
-		if added[path] {
+		if added[path] && !exclude[path] {
 			return fmt.Errorf("agent committed scratch file %q; refusing to publish the commit", path)
 		}
 	}
