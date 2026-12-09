@@ -155,10 +155,14 @@ func stepFindingStats(step *StepResult, rounds []*StepRound) StepStats {
 		return stats
 	}
 
+	withdrawnAt := withdrawalRounds(rounds)
 	reported := make(map[types.Finding]bool)
 	var current []types.Finding
-	for _, round := range rounds {
-		items := findingItems(round.FindingsJSON)
+	for i, round := range rounds {
+		items := slices.DeleteFunc(findingItems(round.FindingsJSON), func(item types.Finding) bool {
+			at, ok := withdrawnAt[item.ID]
+			return ok && i <= at
+		})
 		for _, item := range items {
 			reported[findingStatsKey(item)] = true
 		}
@@ -195,10 +199,32 @@ func (d *DB) StepFindingStats(step *StepResult) (StepStats, error) {
 	return stepFindingStats(step, rounds), nil
 }
 
+// withdrawalRounds maps each id an answer round retracted to the index of the
+// last round that retracted it. A retracted finding was disproved, not fixed,
+// so up to that round it is neither reported nor fixed; a later round reusing
+// the id is a new finding.
+func withdrawalRounds(rounds []*StepRound) map[string]int {
+	withdrawn := make(map[string]int)
+	for i, round := range rounds {
+		if round.FindingsJSON == nil || *round.FindingsJSON == "" {
+			continue
+		}
+		findings, err := types.ParseFindingsJSON(*round.FindingsJSON)
+		if err != nil {
+			continue
+		}
+		for _, w := range findings.WithdrawnFindings {
+			withdrawn[w.ID] = i
+		}
+	}
+	return withdrawn
+}
+
 // findingItems returns the findings that count as mistakes. A Test budget cut,
-// an exhausted Review fix-round budget, or a fix round that landed no diff is a
-// pipeline notice, not a code mistake, so it is neither reported nor, when a
-// later round no longer carries it, fixed.
+// an exhausted Review fix-round budget, a fix round that landed no diff, or an
+// open reviewer question is a pipeline notice, not a code mistake, so it is
+// neither reported nor, when a later round no longer carries it, fixed. An
+// answer resolves a question; no fix does.
 func findingItems(raw *string) []types.Finding {
 	if raw == nil || *raw == "" {
 		return nil
@@ -209,7 +235,8 @@ func findingItems(raw *string) []types.Finding {
 	}
 	return slices.DeleteFunc(findings.Items, func(item types.Finding) bool {
 		return item.ID == types.FindingIDTestAgentTimeout || item.ID == types.FindingIDTestAgentUnvalidatedWork ||
-			item.ID == types.FindingIDReviewFixRoundsExhausted || item.ID == types.FindingIDFixRoundNoDiff
+			item.ID == types.FindingIDReviewFixRoundsExhausted || item.ID == types.FindingIDFixRoundNoDiff ||
+			item.ID == types.FindingIDReviewQuestionsUnreadable || item.Category == types.FindingCategoryReviewQuestion
 	})
 }
 

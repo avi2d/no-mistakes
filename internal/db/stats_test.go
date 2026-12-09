@@ -167,6 +167,102 @@ func TestStepFindingStatsAddsNewFindingsToTotal(t *testing.T) {
 	}
 }
 
+func TestStepFindingStatsDoesNotCountAnsweredReviewQuestionAsFixed(t *testing.T) {
+	d := openTestDB(t)
+	repo, _ := d.InsertRepo("/repo/question", "git@example.com:question.git", "main")
+	run, _ := d.InsertRun(repo.ID, "question", "head", "base")
+	step, _ := d.InsertStepResult(run.ID, types.StepReview)
+	asked := `{"findings":[{"id":"question-q1","severity":"warning","description":"Keep /v1?","action":"ask-user","category":"review-question"}],"summary":"asked"}`
+	answered := `{"findings":[],"summary":"clean"}`
+	if _, err := d.InsertStepRound(step.ID, 1, "initial", &asked, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.InsertStepRound(step.ID, 2, "answer", &answered, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := d.StepFindingStats(step)
+	if err != nil {
+		t.Fatalf("step finding stats: %v", err)
+	}
+	if stats.ReportedFindings != 0 || stats.FixedFindings != 0 {
+		t.Fatalf("stats = reported %d fixed %d, want reported 0 fixed 0", stats.ReportedFindings, stats.FixedFindings)
+	}
+}
+
+func TestStepFindingStatsDoesNotCountUnreadableQuestionHistoryAsFixed(t *testing.T) {
+	d := openTestDB(t)
+	repo, _ := d.InsertRepo("/repo/unreadable", "git@example.com:unreadable.git", "main")
+	run, _ := d.InsertRun(repo.ID, "unreadable", "head", "base")
+	step, _ := d.InsertStepResult(run.ID, types.StepReview)
+	parked := `{"findings":[{"id":"review-questions-unreadable","severity":"warning","description":"history unreadable","action":"ask-user"}],"summary":"parked"}`
+	cleared := `{"findings":[],"summary":"clean"}`
+	if _, err := d.InsertStepRound(step.ID, 1, "initial", &parked, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.InsertStepRound(step.ID, 2, "answer", &cleared, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := d.StepFindingStats(step)
+	if err != nil {
+		t.Fatalf("step finding stats: %v", err)
+	}
+	if stats.ReportedFindings != 0 || stats.FixedFindings != 0 {
+		t.Fatalf("stats = reported %d fixed %d, want reported 0 fixed 0", stats.ReportedFindings, stats.FixedFindings)
+	}
+}
+
+func TestStepFindingStatsDoesNotCountAnswerWithdrawnFindingAsFixed(t *testing.T) {
+	d := openTestDB(t)
+	repo, _ := d.InsertRepo("/repo/withdrawn", "git@example.com:withdrawn.git", "main")
+	run, _ := d.InsertRun(repo.ID, "withdrawn", "head", "base")
+	step, _ := d.InsertStepResult(run.ID, types.StepReview)
+	initial := `{"findings":[{"id":"r1","severity":"warning","description":"one"},{"id":"r2","severity":"warning","description":"two"}],"summary":"two"}`
+	answered := `{"findings":[{"id":"r2","severity":"warning","description":"two"}],"summary":"one withdrawn","withdrawn_findings":[{"id":"r1","reason":"the answer disproved it"}]}`
+	if _, err := d.InsertStepRound(step.ID, 1, "initial", &initial, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.InsertStepRound(step.ID, 2, "answer", &answered, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := d.StepFindingStats(step)
+	if err != nil {
+		t.Fatalf("step finding stats: %v", err)
+	}
+	if stats.ReportedFindings != 1 || stats.FixedFindings != 0 {
+		t.Fatalf("stats = reported %d fixed %d, want reported 1 fixed 0", stats.ReportedFindings, stats.FixedFindings)
+	}
+}
+
+func TestStepFindingStatsCountsFixedFindingAfterAnswerRound(t *testing.T) {
+	d := openTestDB(t)
+	repo, _ := d.InsertRepo("/repo/after-answer", "git@example.com:after.git", "main")
+	run, _ := d.InsertRun(repo.ID, "after-answer", "head", "base")
+	step, _ := d.InsertStepResult(run.ID, types.StepReview)
+	initial := `{"findings":[{"id":"question-q1","severity":"warning","description":"Keep /v1?","action":"ask-user","category":"review-question"}],"summary":"asked"}`
+	answered := `{"findings":[{"id":"r1","severity":"warning","description":"one"}],"summary":"one found"}`
+	fixed := `{"findings":[],"summary":"clean"}`
+	if _, err := d.InsertStepRound(step.ID, 1, "initial", &initial, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.InsertStepRound(step.ID, 2, "answer", &answered, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.InsertStepRound(step.ID, 3, "auto_fix", &fixed, nil, 100); err != nil {
+		t.Fatal(err)
+	}
+
+	stats, err := d.StepFindingStats(step)
+	if err != nil {
+		t.Fatalf("step finding stats: %v", err)
+	}
+	if stats.ReportedFindings != 1 || stats.FixedFindings != 1 {
+		t.Fatalf("stats = reported %d fixed %d, want reported 1 fixed 1", stats.ReportedFindings, stats.FixedFindings)
+	}
+}
+
 func assertStepStat(t *testing.T, stats []StepStats, step types.StepName, reported int, fixes int) {
 	t.Helper()
 	for _, got := range stats {
