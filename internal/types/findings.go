@@ -145,6 +145,8 @@ const FindingIDReviewFixRoundsExhausted = "review-fix-rounds-exhausted"
 
 const FindingIDFixRoundNoDiff = "fix-round-no-diff"
 
+const FindingIDReviewQuestionsUnreadable = "review-questions-unreadable"
+
 // Test scenario result constants: the vocabulary the test step's evidence
 // prompt instructs the agent to use for each derived scenario.
 //

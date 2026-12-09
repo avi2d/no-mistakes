@@ -16,7 +16,7 @@ const protectedPathFindingID = "protected-path-refusal"
 // review-question category: that category summons the answer-first gate help,
 // and an answer is precisely what the daemon refuses while the history is
 // unreadable.
-const ReviewQuestionsUnreadableFindingID = "review-questions-unreadable"
+const ReviewQuestionsUnreadableFindingID = types.FindingIDReviewQuestionsUnreadable
 
 // IsReservedFindingID reports whether an ID carries pipeline-owned semantics.
 func IsReservedFindingID(id string) bool {
